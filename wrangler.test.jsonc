@@ -4,6 +4,12 @@
 	"main": "./workers/inbox/test-entry.ts",
 	"compatibility_date": "2026-08-26",
 	"compatibility_flags": ["nodejs_compat"],
+	"r2_buckets": [
+		{
+			"binding": "BUCKET",
+			"bucket_name": "agentic-inbox-tests"
+		}
+	],
 	"durable_objects": {
 		"bindings": [
 			{

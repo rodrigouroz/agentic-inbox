@@ -6,7 +6,8 @@ import { routeAgentRequest } from "agents";
 import { Hono } from "hono";
 import { jwtVerify, createRemoteJWKSet } from "jose";
 import { createRequestHandler } from "react-router";
-import { app as apiApp, receiveEmail } from "./index";
+import { app as apiApp } from "./index";
+import { receiveEmail } from "./inbox/receive";
 import { EmailMCP } from "./mcp";
 import type { Env } from "./types";
 
@@ -112,12 +113,12 @@ app.all("*", (c) => {
 export default {
 	fetch: app.fetch,
 	async email(
-		event: { raw: ReadableStream; rawSize: number },
+		message: ForwardableEmailMessage,
 		env: Env,
-		ctx: ExecutionContext,
+		_ctx: ExecutionContext,
 	) {
 		try {
-			await receiveEmail(event, env, ctx);
+			await receiveEmail(message, env);
 		} catch (e) {
 			console.error("Failed to process incoming email:", (e as Error).message, (e as Error).stack);
 			// Re-throw so Cloudflare's email routing can retry delivery or bounce the message.

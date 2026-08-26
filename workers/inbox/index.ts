@@ -247,6 +247,18 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 			.map(mapAddress);
 	}
 
+	async isActiveAddress(rawEmail: string): Promise<boolean> {
+		const email = normalizeEmail(rawEmail);
+		return (
+			this.ctx.storage.sql
+				.exec<{ email: string }>(
+					"SELECT email FROM addresses WHERE email = ? AND active = 1",
+					email,
+				)
+				.toArray().length === 1
+		);
+	}
+
 	async setPrimaryAddress(rawEmail: string): Promise<Address> {
 		const email = normalizeEmail(rawEmail);
 		const address = this.ctx.storage.sql

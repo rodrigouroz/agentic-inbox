@@ -35,6 +35,8 @@ V2 replaces the current application around the model in `CONTEXT.md` and the acc
 
 **Verify:** tests cover envelope/header disagreement, retries, multiple recipients, missing threading headers, attachments, malformed or oversized mail, unknown Addresses, and R2/SQLite failure handling.
 
+**Status:** complete on 2026-08-26. Failure recovery uses deterministic R2 keys and retries the whole delivery before any database record can reference missing content.
+
 ## 3. Replace the read experience
 
 - Expose a small authenticated HTTP interface over `InboxDO` for listing and opening Conversations and derived Views.
