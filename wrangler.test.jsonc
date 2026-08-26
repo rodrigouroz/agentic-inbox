@@ -1,0 +1,21 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "agentic-inbox-tests",
+	"main": "./workers/inbox/test-entry.ts",
+	"compatibility_date": "2026-08-26",
+	"compatibility_flags": ["nodejs_compat"],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "INBOX",
+				"class_name": "InboxDO"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": ["InboxDO"]
+		}
+	]
+}

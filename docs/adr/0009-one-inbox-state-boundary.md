@@ -1,0 +1,3 @@
+# Use one inbox state boundary
+
+One Inbox is the coordination and consistency boundary for a single Operator, so V2 will store Addresses, Conversations, Messages, Drafts, lifecycle state, custom Folders, settings, and search indexes in one SQLite-backed `InboxDO`. R2 stores Message Sources and Attachments, a separate `InboxChatAgent` owns only the temporary secondary Chat Session and may query `InboxDO` through read-only operations, and the outer Worker remains stateless for authentication, routing, transport, and contextual AI calls; Addresses and Conversations do not receive their own Durable Objects.

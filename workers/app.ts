@@ -11,6 +11,7 @@ import { EmailMCP } from "./mcp";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
+export { InboxDO } from "./inbox";
 export { EmailAgent } from "./agent";
 export { EmailMCP } from "./mcp";
 

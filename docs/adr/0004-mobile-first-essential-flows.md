@@ -1,0 +1,3 @@
+# Essential flows are mobile-first
+
+The Operator is expected to check occasional mail from a phone, so reading, replying, assisted drafting, sending, archiving, searching, and managing Follow-ups must be complete and comfortable on a narrow mobile viewport. Mobile presents list, Conversation, and composer sequentially. Desktop shows compact navigation, the Conversation list, and the selected Conversation together, with the composer inside the reading surface; the Assistant does not occupy a permanent column. Desktop may use additional space but will not own exclusive core functionality, while installability, PWA behavior, and background push remain outside the current scope.
