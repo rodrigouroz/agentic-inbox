@@ -12,8 +12,11 @@ import type {
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
+	NavigationCounts,
+	OutgoingMessageInput,
 	SaveAddressInput,
 	SaveDraftInput,
+	StoreOutgoingResult,
 } from "./types";
 
 export type {
@@ -28,8 +31,11 @@ export type {
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
+	NavigationCounts,
+	OutgoingMessageInput,
 	SaveAddressInput,
 	SaveDraftInput,
+	StoreOutgoingResult,
 } from "./types";
 
 interface AddressRow extends Record<string, SqlStorageValue> {
@@ -52,6 +58,7 @@ interface ConversationRow extends Record<string, SqlStorageValue> {
 	message_count: number;
 	unread_count: number;
 	latest_sender: string;
+	snippet: string;
 }
 
 interface MessageRow extends Record<string, SqlStorageValue> {
@@ -121,7 +128,14 @@ const conversationSummarySql = `
 			WHERE m.conversation_id = c.id
 			ORDER BY COALESCE(m.received_at, m.sent_at, m.created_at) DESC, m.created_at DESC
 			LIMIT 1
-		), '') AS latest_sender
+		), '') AS latest_sender,
+		COALESCE((
+			SELECT CASE WHEN m.text_body != '' THEN m.text_body ELSE m.html_body END
+			FROM messages m
+			WHERE m.conversation_id = c.id
+			ORDER BY COALESCE(m.received_at, m.sent_at, m.created_at) DESC, m.created_at DESC
+			LIMIT 1
+		), '') AS snippet
 	FROM conversations c
 `;
 
@@ -172,6 +186,7 @@ function mapConversation(row: ConversationRow): ConversationSummary {
 		messageCount: row.message_count,
 		unreadCount: row.unread_count,
 		latestSender: row.latest_sender,
+		snippet: row.snippet,
 	};
 }
 
@@ -448,6 +463,92 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 		return { status: "stored", messageId, conversationId };
 	}
 
+	async storeOutgoingMessage(
+		input: OutgoingMessageInput,
+	): Promise<StoreOutgoingResult> {
+		const timestamp = now(input.sentAt);
+		const messageId = crypto.randomUUID();
+		const conversationId = input.conversationId ?? crypto.randomUUID();
+		const isNewConversation = input.conversationId === undefined;
+		const from = normalizeEmail(input.from);
+		const activeSender = this.ctx.storage.sql
+			.exec<{ email: string }>(
+				"SELECT email FROM addresses WHERE email = ? AND active = 1",
+				from,
+			)
+			.toArray()[0];
+		if (!activeSender) throw new Error("Sender must be an active address");
+
+		if (!isNewConversation) {
+			const conversation = this.ctx.storage.sql
+				.exec<{ id: string }>("SELECT id FROM conversations WHERE id = ?", conversationId)
+				.toArray()[0];
+			if (!conversation) throw new Error("Conversation not found");
+		}
+
+		const references = (input.references ?? [])
+			.map((value) => normalizeMessageId(value))
+			.filter((value): value is string => value !== null);
+		const headerMessageId = normalizeMessageId(input.headerMessageId);
+		if (!headerMessageId) throw new Error("headerMessageId is required");
+
+		this.ctx.storage.transactionSync(() => {
+			if (isNewConversation) {
+				this.ctx.storage.sql.exec(
+					`INSERT INTO conversations (
+						id, state, follow_up, created_at, updated_at, last_message_at
+					) VALUES (?, 'archive', 0, ?, ?, ?)`,
+					conversationId,
+					timestamp,
+					timestamp,
+					timestamp,
+				);
+			}
+
+			this.ctx.storage.sql.exec(
+				`INSERT INTO messages (
+					id, delivery_key, conversation_id, direction, header_message_id,
+					in_reply_to, references_json, from_address, to_json, cc_json,
+					subject, text_body, html_body, sent_at, received_at, unread,
+					source_storage_key, source_size, source_sha256, source_media_type,
+					created_at
+				) VALUES (?, ?, ?, 'outgoing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?, ?)`,
+				messageId,
+				`outgoing:${headerMessageId}`,
+				conversationId,
+				headerMessageId,
+				normalizeMessageId(input.inReplyTo),
+				JSON.stringify(references),
+				from,
+				JSON.stringify(input.to.map(normalizeEmail)),
+				JSON.stringify((input.cc ?? []).map(normalizeEmail)),
+				input.subject,
+				input.textBody ?? "",
+				input.htmlBody ?? "",
+				timestamp,
+				input.source.storageKey,
+				input.source.size,
+				input.source.sha256,
+				input.source.mediaType ?? "message/rfc822",
+				timestamp,
+			);
+
+			for (const attachment of input.attachments ?? []) {
+				this.insertAttachment(messageId, attachment);
+			}
+
+			this.ctx.storage.sql.exec(
+				`UPDATE conversations SET state = 'archive', updated_at = ?, last_message_at = ?
+				 WHERE id = ?`,
+				timestamp,
+				timestamp,
+				conversationId,
+			);
+		});
+
+		return { messageId, conversationId };
+	}
+
 	async listConversations(
 		input: ListConversationsInput = {},
 	): Promise<ConversationSummary[]> {
@@ -456,10 +557,23 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 		if (input.state && !CONVERSATION_STATES.has(input.state)) {
 			throw new Error("Invalid conversation state");
 		}
-		const where = input.state ? "WHERE c.state = ?" : "";
-		const parameters: (string | number)[] = input.state
-			? [input.state, limit, offset]
-			: [limit, offset];
+		const conditions: string[] = [];
+		const parameters: (string | number)[] = [];
+		if (input.state) {
+			conditions.push("c.state = ?");
+			parameters.push(input.state);
+		}
+		if (input.followUp !== undefined) {
+			conditions.push("c.follow_up = ?");
+			parameters.push(input.followUp ? 1 : 0);
+		}
+		if (input.hasOutgoing === true) {
+			conditions.push(
+				"EXISTS (SELECT 1 FROM messages sent WHERE sent.conversation_id = c.id AND sent.direction = 'outgoing')",
+			);
+		}
+		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+		parameters.push(limit, offset);
 		return this.ctx.storage.sql
 			.exec<ConversationRow>(
 				`${conversationSummarySql}
@@ -470,6 +584,43 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 			)
 			.toArray()
 			.map(mapConversation);
+	}
+
+	async getNavigationCounts(): Promise<NavigationCounts> {
+		const counts = this.ctx.storage.sql
+			.exec<{
+				inbox: number;
+				unread: number;
+				archive: number;
+				spam: number;
+				trash: number;
+				starred: number;
+			}>(`
+				SELECT
+					SUM(CASE WHEN state = 'inbox' THEN 1 ELSE 0 END) AS inbox,
+					SUM(CASE WHEN state = 'inbox' AND EXISTS (
+						SELECT 1 FROM messages m
+						WHERE m.conversation_id = conversations.id AND m.unread = 1
+					) THEN 1 ELSE 0 END) AS unread,
+					SUM(CASE WHEN state = 'archive' THEN 1 ELSE 0 END) AS archive,
+					SUM(CASE WHEN state = 'spam' THEN 1 ELSE 0 END) AS spam,
+					SUM(CASE WHEN state = 'trash' THEN 1 ELSE 0 END) AS trash,
+					SUM(CASE WHEN follow_up = 1 THEN 1 ELSE 0 END) AS starred
+				FROM conversations
+			`)
+			.one();
+		const drafts = this.ctx.storage.sql
+			.exec<{ count: number }>("SELECT COUNT(*) AS count FROM drafts")
+			.one().count;
+		return {
+			inbox: counts.inbox ?? 0,
+			unread: counts.unread ?? 0,
+			archive: counts.archive ?? 0,
+			spam: counts.spam ?? 0,
+			trash: counts.trash ?? 0,
+			starred: counts.starred ?? 0,
+			drafts,
+		};
 	}
 
 	async getConversation(id: string): Promise<ConversationDetail | null> {
@@ -681,6 +832,32 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 				.exec("DELETE FROM drafts WHERE id = ? RETURNING id", id)
 				.toArray().length === 1
 		);
+	}
+
+	async getAttachment(id: string): Promise<AttachmentInput | null> {
+		const attachment = this.ctx.storage.sql
+			.exec<{
+				id: string;
+				filename: string;
+				mime_type: string;
+				size: number;
+				storage_key: string;
+				sha256: string | null;
+				content_id: string | null;
+				disposition: "attachment" | "inline";
+			}>("SELECT * FROM attachments WHERE id = ?", id)
+			.toArray()[0];
+		if (!attachment) return null;
+		return {
+			id: attachment.id,
+			filename: attachment.filename,
+			mimeType: attachment.mime_type,
+			size: attachment.size,
+			storageKey: attachment.storage_key,
+			...(attachment.sha256 ? { sha256: attachment.sha256 } : {}),
+			...(attachment.content_id ? { contentId: attachment.content_id } : {}),
+			disposition: attachment.disposition,
+		};
 	}
 
 	private insertAttachment(messageId: string, attachment: AttachmentInput): void {

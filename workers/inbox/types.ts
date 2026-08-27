@@ -54,6 +54,27 @@ export interface IncomingMessageInput {
 	attachments?: AttachmentInput[];
 }
 
+export interface OutgoingMessageInput {
+	conversationId?: string;
+	headerMessageId: string;
+	inReplyTo?: string;
+	references?: string[];
+	from: string;
+	to: string[];
+	cc?: string[];
+	subject: string;
+	textBody?: string;
+	htmlBody?: string;
+	sentAt?: string;
+	source: MessageSourceInput;
+	attachments?: AttachmentInput[];
+}
+
+export interface StoreOutgoingResult {
+	messageId: string;
+	conversationId: string;
+}
+
 export type IngestIncomingResult =
 	| {
 			status: "stored" | "duplicate";
@@ -75,6 +96,7 @@ export interface ConversationSummary {
 	messageCount: number;
 	unreadCount: number;
 	latestSender: string;
+	snippet: string;
 }
 
 export interface ConversationMessage {
@@ -103,8 +125,20 @@ export interface ConversationDetail extends ConversationSummary {
 
 export interface ListConversationsInput {
 	state?: ConversationState;
+	followUp?: boolean;
+	hasOutgoing?: boolean;
 	limit?: number;
 	offset?: number;
+}
+
+export interface NavigationCounts {
+	inbox: number;
+	unread: number;
+	archive: number;
+	spam: number;
+	trash: number;
+	starred: number;
+	drafts: number;
 }
 
 export interface SaveDraftInput {

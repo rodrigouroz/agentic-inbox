@@ -18,6 +18,7 @@ export type ReceiveEmailResult =
 interface ReceiveEnv {
 	INBOX: Cloudflare.Env["INBOX"];
 	BUCKET: Cloudflare.Env["BUCKET"];
+	EMAIL_ADDRESSES?: string[];
 }
 
 function flattenAddresses(addresses: Address[] | undefined): string[] {
@@ -66,6 +67,13 @@ export async function receiveEmail(
 ): Promise<ReceiveEmailResult> {
 	const recipient = message.to.trim().toLowerCase();
 	const inbox = env.INBOX.getByName(INBOX_OBJECT_NAME);
+	const configured = (env.EMAIL_ADDRESSES ?? []).map((address) => address.trim().toLowerCase());
+	if (!(await inbox.isActiveAddress(recipient)) && configured.includes(recipient)) {
+		await inbox.saveAddress({
+			email: recipient,
+			displayName: recipient === "hello@rodrigouroz.com" ? "Rodrigo Uroz" : recipient.split("@")[0],
+		});
+	}
 	if (!(await inbox.isActiveAddress(recipient))) {
 		const reason = "Recipient address is not active";
 		message.setReject(reason);

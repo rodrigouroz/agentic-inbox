@@ -8,6 +8,7 @@ import { jwtVerify, createRemoteJWKSet } from "jose";
 import { createRequestHandler } from "react-router";
 import { app as apiApp } from "./index";
 import { receiveEmail } from "./inbox/receive";
+import { inboxApi, type OperatorVariables } from "./inbox/http";
 import { EmailMCP } from "./mcp";
 import type { Env } from "./types";
 
@@ -42,12 +43,13 @@ function getAccessUrls(teamDomain: string) {
 }
 
 // Main app that wraps the API and adds React Router fallback
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: OperatorVariables }>();
 
 // Cloudflare Access JWT validation middleware (production only)
 app.use("*", async (c, next) => {
 	// Skip validation in development
 	if (import.meta.env.DEV) {
+		c.set("operatorAuthenticated", true);
 		return next();
 	}
 
@@ -73,6 +75,7 @@ app.use("*", async (c, next) => {
 			issuer,
 			audience: POLICY_AUD,
 		});
+		c.set("operatorAuthenticated", true);
 	} catch {
 		return c.text("Invalid or expired Access token", 403);
 	}
@@ -93,6 +96,7 @@ app.all("/mcp/*", async (c) => {
 });
 
 // Mount the API routes
+app.route("/api/v2", inboxApi);
 app.route("/", apiApp);
 
 // Agent WebSocket routing - must be before React Router catch-all

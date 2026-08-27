@@ -64,3 +64,84 @@ export interface Folder {
 	name: string;
 	unreadCount: number;
 }
+
+export type ConversationState = "inbox" | "archive" | "spam" | "trash";
+
+export interface InboxAddress {
+	email: string;
+	displayName: string;
+	signature: string;
+	active: boolean;
+	primary: boolean;
+}
+
+export interface InboxAttachment {
+	id?: string;
+	filename: string;
+	mimeType: string;
+	size: number;
+	contentId?: string;
+	disposition?: "attachment" | "inline";
+}
+
+export interface InboxMessage {
+	id: string;
+	direction: "incoming" | "outgoing";
+	headerMessageId: string | null;
+	inReplyTo: string | null;
+	references: string[];
+	from: string;
+	to: string[];
+	cc: string[];
+	receivingAddresses: string[];
+	subject: string;
+	textBody: string;
+	htmlBody: string;
+	sentAt: string | null;
+	receivedAt: string | null;
+	unread: boolean;
+	attachments: InboxAttachment[];
+}
+
+export interface InboxConversation {
+	id: string;
+	state: ConversationState;
+	followUp: boolean;
+	folderId: string | null;
+	subject: string;
+	lastMessageAt: string;
+	messageCount: number;
+	unreadCount: number;
+	latestSender: string;
+	snippet: string;
+}
+
+export interface InboxConversationDetail extends InboxConversation {
+	messages: InboxMessage[];
+}
+
+export interface InboxNavigationCounts {
+	inbox: number;
+	unread: number;
+	archive: number;
+	spam: number;
+	trash: number;
+	starred: number;
+	drafts: number;
+}
+
+export interface SendInboxMessageInput {
+	conversationId?: string;
+	from: string;
+	to: string[];
+	cc?: string[];
+	bcc?: string[];
+	subject: string;
+	textBody: string;
+	htmlBody?: string;
+	attachments?: Array<{
+		filename: string;
+		mimeType: string;
+		content: string;
+	}>;
+}

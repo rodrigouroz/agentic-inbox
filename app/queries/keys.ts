@@ -24,4 +24,10 @@ export const queryKeys = {
 			["search", mailboxId, query, page] as const,
 	},
 	config: ["config"] as const,
+	inbox: {
+		addresses: ["inbox", "addresses"] as const,
+		navigation: ["inbox", "navigation"] as const,
+		conversations: (view: string) => ["inbox", "conversations", view] as const,
+		conversation: (id: string) => ["inbox", "conversation", id] as const,
+	},
 };

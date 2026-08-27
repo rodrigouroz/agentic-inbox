@@ -2,7 +2,17 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import type { Email, Folder, Mailbox } from "~/types";
+import type {
+	ConversationState,
+	Email,
+	Folder,
+	InboxAddress,
+	InboxConversation,
+	InboxConversationDetail,
+	InboxNavigationCounts,
+	Mailbox,
+	SendInboxMessageInput,
+} from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -95,6 +105,31 @@ interface EmailListResponse {
 // ---------- API client ----------
 
 const api = {
+	// Unified V2 Inbox
+	getInboxConfig: () =>
+		get<{ configuredAddresses: string[] }>("/api/v2/config"),
+	listInboxAddresses: () => get<InboxAddress[]>("/api/v2/addresses"),
+	createInboxAddress: (input: {
+		email: string;
+		displayName?: string;
+		makePrimary?: boolean;
+	}) => post<InboxAddress>("/api/v2/addresses", input),
+	getInboxNavigation: () =>
+		get<InboxNavigationCounts>("/api/v2/navigation"),
+	listConversations: (params: Record<string, string>, signal?: AbortSignal) =>
+		get<InboxConversation[]>("/api/v2/conversations", { params, signal }),
+	getConversation: (id: string, signal?: AbortSignal) =>
+		get<InboxConversationDetail>(`/api/v2/conversations/${id}`, { signal }),
+	markConversationRead: (id: string, read = true) =>
+		post<{ read: boolean }>(`/api/v2/conversations/${id}/read`, { read }),
+	setConversationState: (id: string, state: ConversationState) =>
+		post<{ state: ConversationState }>(`/api/v2/conversations/${id}/state`, { state }),
+	setConversationFollowUp: (id: string, followUp: boolean) =>
+		post<{ followUp: boolean }>(`/api/v2/conversations/${id}/follow-up`, { followUp }),
+	sendInboxMessage: (input: SendInboxMessageInput) =>
+		post<{ messageId: string; conversationId: string }>("/api/v2/send", input),
+	inboxAttachmentUrl: (id: string) => `/api/v2/attachments/${encodeURIComponent(id)}`,
+
 	// Config
 	getConfig: () =>
 		get<{ domains: string[]; emailAddresses: string[] }>("/api/v1/config"),

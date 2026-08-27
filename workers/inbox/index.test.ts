@@ -123,6 +123,52 @@ describe("InboxDO", () => {
 		expect((await stub.listConversations({ limit: 1, offset: 1 })).length).toBe(1);
 	});
 
+	it("stores sent messages in the same conversation and exposes the Sent view", async () => {
+		const stub = inbox();
+		await stub.saveAddress({ email: "hello@rodrigouroz.com" });
+		const first = await stub.ingestIncomingMessage(
+			incoming({
+				deliveryKey: "incoming-before-reply",
+				messageId: "incoming@sender.example",
+				subject: "A real conversation",
+			}),
+		);
+		if (first.status === "rejected") throw new Error("Expected stored message");
+
+		const sent = await stub.storeOutgoingMessage({
+			conversationId: first.conversationId,
+			headerMessageId: "cloudflare-message@rodrigouroz.com",
+			inReplyTo: "incoming@sender.example",
+			references: ["incoming@sender.example"],
+			from: "hello@rodrigouroz.com",
+			to: ["sender@example.com"],
+			subject: "Re: A real conversation",
+			textBody: "Thanks!",
+			sentAt: "2026-08-26T12:01:00.000Z",
+			source: {
+				storageKey: "sources/outgoing.eml",
+				size: 64,
+				sha256: "outgoing-source",
+			},
+		});
+
+		expect(sent.conversationId).toBe(first.conversationId);
+		expect(await stub.getConversation(first.conversationId)).toMatchObject({
+			state: "archive",
+			messageCount: 2,
+			messages: [
+				{ direction: "incoming" },
+				{
+					direction: "outgoing",
+					headerMessageId: "cloudflare-message@rodrigouroz.com",
+				},
+			],
+		});
+		expect(await stub.listConversations({ hasOutgoing: true })).toMatchObject([
+			{ id: first.conversationId, messageCount: 2 },
+		]);
+	});
+
 	it("deduplicates concurrent deliveries and retains every receiving address", async () => {
 		const stub = inbox();
 		await stub.saveAddress({ email: "hello@rodrigouroz.com" });
