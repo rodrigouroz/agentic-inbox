@@ -73,6 +73,112 @@ describe("InboxDO", () => {
 		expect(await stub.listConversations()).toEqual([]);
 	});
 
+	it("routes active recipient aliases into Inbox, Jobs, and Other", async () => {
+		const stub = inbox();
+		for (const email of [
+			"hello@rodrigouroz.com",
+			"hola@rodrigouroz.com",
+			"jobs@rodrigouroz.com",
+			"projects@rodrigouroz.com",
+		]) {
+			await stub.saveAddress({ email });
+		}
+
+		const results = await Promise.all([
+			stub.ingestIncomingMessage(incoming({
+				deliveryKey: "recipient-hello",
+				receivingAddresses: ["hello@rodrigouroz.com"],
+			})),
+			stub.ingestIncomingMessage(incoming({
+				deliveryKey: "recipient-hola",
+				receivingAddresses: ["hola@rodrigouroz.com"],
+			})),
+			stub.ingestIncomingMessage(incoming({
+				deliveryKey: "recipient-jobs",
+				receivingAddresses: ["jobs@rodrigouroz.com"],
+			})),
+			stub.ingestIncomingMessage(incoming({
+				deliveryKey: "recipient-other",
+				receivingAddresses: ["projects@rodrigouroz.com"],
+			})),
+		]);
+		const stored = results.map((result) => {
+			if (result.status === "rejected") {
+				throw new Error("Expected every configured recipient to be stored");
+			}
+			return result;
+		});
+
+		const folders = await stub.listFolders();
+		const jobs = folders.find(({ name }) => name === "Jobs");
+		const other = folders.find(({ name }) => name === "Other");
+		expect(jobs).toBeDefined();
+		expect(other).toBeDefined();
+		const inboxConversations = await stub.findConversations({
+			state: "inbox",
+			folderId: null,
+		});
+		expect(inboxConversations.totalCount).toBe(2);
+		expect(new Set(inboxConversations.conversations.map(({ id }) => id))).toEqual(
+			new Set([stored[0].conversationId, stored[1].conversationId]),
+		);
+		expect(inboxConversations.conversations.every(({ folderId }) => folderId === null)).toBe(true);
+		expect(await stub.findConversations({ state: "inbox", folderId: jobs!.id })).toMatchObject({
+			totalCount: 1,
+			conversations: [{ id: stored[2].conversationId, folderId: jobs!.id }],
+		});
+		expect(await stub.findConversations({ state: "inbox", folderId: other!.id })).toMatchObject({
+			totalCount: 1,
+			conversations: [{ id: stored[3].conversationId, folderId: other!.id }],
+		});
+	});
+
+	it("keeps recipient routing stable across a conversation", async () => {
+		const stub = inbox();
+		for (const email of [
+			"hello@rodrigouroz.com",
+			"jobs@rodrigouroz.com",
+			"projects@rodrigouroz.com",
+		]) {
+			await stub.saveAddress({ email });
+		}
+
+		const first = await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "routing-priority-jobs",
+			messageId: "routing-priority-jobs@sender.example",
+			receivingAddresses: ["jobs@rodrigouroz.com"],
+		}));
+		if (first.status === "rejected") throw new Error("Expected stored message");
+
+		await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "routing-priority-other",
+			messageId: "routing-priority-other@sender.example",
+			inReplyTo: "routing-priority-jobs@sender.example",
+			receivingAddresses: ["projects@rodrigouroz.com"],
+		}));
+		const jobs = (await stub.listFolders()).find(({ name }) => name === "Jobs");
+		expect(await stub.getConversation(first.conversationId)).toMatchObject({
+			folderId: jobs?.id,
+		});
+
+		await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "routing-priority-inbox",
+			messageId: "routing-priority-inbox@sender.example",
+			inReplyTo: "routing-priority-other@sender.example",
+			receivingAddresses: ["hello@rodrigouroz.com"],
+		}));
+		await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "routing-priority-later-jobs",
+			messageId: "routing-priority-later-jobs@sender.example",
+			inReplyTo: "routing-priority-inbox@sender.example",
+			receivingAddresses: ["jobs@rodrigouroz.com"],
+		}));
+		expect(await stub.getConversation(first.conversationId)).toMatchObject({
+			folderId: null,
+			messageCount: 4,
+		});
+	});
+
 	it("threads only through standard message headers and reopens archive", async () => {
 		const stub = inbox();
 		await stub.saveAddress({ email: "hello@rodrigouroz.com" });
@@ -252,10 +358,100 @@ describe("InboxDO", () => {
 			textBody: "Draft response",
 			conversationId: message.conversationId,
 		});
-		expect(await stub.listFolders()).toEqual([folder]);
+		expect(await stub.listFolders()).toEqual(expect.arrayContaining([folder]));
 
 		await stub.assignConversationToFolder(message.conversationId, null);
 		expect(await stub.deleteFolder(folder.id)).toBe(true);
+	});
+
+	it("searches message content with FTS5 and combines structured filters", async () => {
+		const stub = inbox();
+		await stub.saveAddress({ email: "hello@rodrigouroz.com" });
+		const first = await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "search-one",
+			messageId: "search-one@sender.example",
+			from: "alice@example.com",
+			subject: "Quarterly roadmap",
+			textBody: "The café migration launches next Tuesday.",
+		}));
+		if (first.status === "rejected") throw new Error("Expected stored message");
+		await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "search-two",
+			messageId: "search-two@sender.example",
+			from: "bob@example.com",
+			subject: "Weekend plans",
+			textBody: "Lunch on Saturday.",
+			receivedAt: "2026-08-27T12:00:00.000Z",
+		}));
+
+		expect(await stub.findConversations({ query: "cafe migr", unread: true })).toMatchObject({
+			totalCount: 1,
+			conversations: [{ id: first.conversationId, subject: "Quarterly roadmap" }],
+		});
+		expect(await stub.findConversations({ from: "alice", subject: "roadmap" })).toMatchObject({
+			totalCount: 1,
+			conversations: [{ id: first.conversationId }],
+		});
+		await stub.markConversationRead(first.conversationId, true);
+		expect((await stub.findConversations({ query: "migration", unread: true })).totalCount).toBe(0);
+	});
+
+	it("lists reusable drafts and correspondents and protects permanent deletion", async () => {
+		const stub = inbox();
+		await stub.saveAddress({ email: "hello@rodrigouroz.com" });
+		const stored = await stub.ingestIncomingMessage(incoming({
+			deliveryKey: "lifecycle-message",
+			messageId: "lifecycle@sender.example",
+			from: "friend@example.com",
+			to: ["hello@rodrigouroz.com", "other@example.com"],
+			source: {
+				storageKey: "sources/lifecycle-message.eml",
+				size: 128,
+				sha256: "lifecycle-message",
+			},
+			attachments: [{
+				id: "lifecycle-attachment",
+				filename: "notes.txt",
+				mimeType: "text/plain",
+				size: 5,
+				storageKey: "attachments/notes.txt",
+			}],
+		}));
+		if (stored.status === "rejected") throw new Error("Expected stored message");
+
+		const draft = await stub.saveDraft({
+			conversationId: stored.conversationId,
+			fromAddress: "hello@rodrigouroz.com",
+			to: ["friend@example.com"],
+			subject: "First draft",
+		});
+		const updated = await stub.saveDraft({
+			conversationId: stored.conversationId,
+			fromAddress: "hello@rodrigouroz.com",
+			to: ["friend@example.com"],
+			subject: "Updated draft",
+		});
+		expect(updated.id).toBe(draft.id);
+		expect(await stub.listDrafts()).toMatchObject([{ id: draft.id, subject: "Updated draft" }]);
+		expect(await stub.listCorrespondents()).toMatchObject([
+			{ email: "friend@example.com", messageCount: 1 },
+			{ email: "other@example.com", messageCount: 1 },
+		]);
+
+		await runInDurableObject(stub, async (instance: InboxDO) => {
+			await expect(instance.deleteConversationPermanently(stored.conversationId))
+				.rejects.toThrow("Only conversations in Trash");
+		});
+		await stub.setConversationState(stored.conversationId, "trash");
+		await expect(stub.deleteConversationPermanently(stored.conversationId)).resolves.toEqual({
+			deleted: true,
+			storageKeys: expect.arrayContaining([
+				"sources/lifecycle-message.eml",
+				"attachments/notes.txt",
+			]),
+		});
+		expect(await stub.getConversation(stored.conversationId)).toBeNull();
+		expect(await stub.getDraft(draft.id)).toBeNull();
 	});
 
 	it("upserts and removes a device push subscription across eviction", async () => {

@@ -57,7 +57,7 @@ describe("receiveEmail", () => {
 	});
 
 	it("rejects an unknown envelope recipient before consuming the message", async () => {
-		const delivery = inbound();
+		const delivery = inbound(rawMessage, "unknown@rodrigouroz.com");
 		const result = await receiveEmail(delivery.message, env);
 
 		expect(result).toEqual({
@@ -66,6 +66,15 @@ describe("receiveEmail", () => {
 		});
 		expect(delivery.rejectedReason()).toBe("Recipient address is not active");
 		expect((await env.BUCKET.list()).objects).toHaveLength(0);
+	});
+
+	it("activates configured aliases and applies their recipient folder", async () => {
+		const delivery = inbound(rawMessage, "jobs@rodrigouroz.com");
+
+		const result = await receiveEmail(delivery.message, env);
+		if (result.status === "rejected") throw new Error("Expected stored message");
+		expect(await env.INBOX.getByName(INBOX_OBJECT_NAME).getConversation(result.conversationId))
+			.toMatchObject({ state: "inbox", folderId: "jobs" });
 	});
 
 	it("preserves exact MIME and attachments before recording the message", async () => {

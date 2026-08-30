@@ -4,6 +4,13 @@
 	"main": "./workers/inbox/test-entry.ts",
 	"compatibility_date": "2026-08-26",
 	"compatibility_flags": ["nodejs_compat"],
+	"vars": {
+		"EMAIL_ADDRESSES": [
+			"hello@rodrigouroz.com",
+			"hola@rodrigouroz.com",
+			"jobs@rodrigouroz.com"
+		]
+	},
 	"r2_buckets": [
 		{
 			"binding": "BUCKET",

@@ -75,6 +75,32 @@ export interface InboxAddress {
 	primary: boolean;
 }
 
+export interface InboxDraft {
+	id: string;
+	conversationId: string | null;
+	fromAddress: string;
+	to: string[];
+	cc: string[];
+	bcc: string[];
+	subject: string;
+	textBody: string;
+	htmlBody: string;
+	updatedAt: string;
+}
+
+export interface InboxCorrespondent {
+	email: string;
+	displayName: string;
+	messageCount: number;
+	lastMessageAt: string;
+}
+
+export interface InboxFolder {
+	id: string;
+	name: string;
+	createdAt: string;
+}
+
 export interface InboxAttachment {
 	id?: string;
 	filename: string;
@@ -144,4 +170,16 @@ export interface SendInboxMessageInput {
 		mimeType: string;
 		content: string;
 	}>;
+}
+
+export interface SaveInboxDraftInput {
+	id?: string;
+	conversationId?: string;
+	fromAddress: string;
+	to?: string[];
+	cc?: string[];
+	bcc?: string[];
+	subject?: string;
+	textBody?: string;
+	htmlBody?: string;
 }

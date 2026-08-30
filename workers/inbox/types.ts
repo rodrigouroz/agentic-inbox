@@ -125,10 +125,24 @@ export interface ConversationDetail extends ConversationSummary {
 
 export interface ListConversationsInput {
 	state?: ConversationState;
+	folderId?: string | null;
 	followUp?: boolean;
 	hasOutgoing?: boolean;
+	unread?: boolean;
+	query?: string;
+	from?: string;
+	to?: string;
+	subject?: string;
+	hasAttachment?: boolean;
+	dateStart?: string;
+	dateEnd?: string;
 	limit?: number;
 	offset?: number;
+}
+
+export interface ConversationListResult {
+	conversations: ConversationSummary[];
+	totalCount: number;
 }
 
 export interface NavigationCounts {
@@ -165,6 +179,18 @@ export interface Draft {
 	textBody: string;
 	htmlBody: string;
 	updatedAt: string;
+}
+
+export interface Correspondent {
+	email: string;
+	displayName: string;
+	messageCount: number;
+	lastMessageAt: string;
+}
+
+export interface PermanentDeleteResult {
+	deleted: boolean;
+	storageKeys: string[];
 }
 
 export interface Folder {

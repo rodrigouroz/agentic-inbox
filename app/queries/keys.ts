@@ -27,7 +27,10 @@ export const queryKeys = {
 	inbox: {
 		addresses: ["inbox", "addresses"] as const,
 		navigation: ["inbox", "navigation"] as const,
-		conversations: (view: string) => ["inbox", "conversations", view] as const,
+		conversations: (view: string, query = "") => ["inbox", "conversations", view, query] as const,
 		conversation: (id: string) => ["inbox", "conversation", id] as const,
+		drafts: ["inbox", "drafts"] as const,
+		correspondents: ["inbox", "correspondents"] as const,
+		folders: ["inbox", "folders"] as const,
 	},
 };

@@ -122,6 +122,90 @@ const inboxMigrations: InboxMigration[] = [
 			);
 		`,
 	},
+	{
+		version: 3,
+		sql: `
+			CREATE VIRTUAL TABLE message_search USING fts5(
+				message_id UNINDEXED,
+				conversation_id UNINDEXED,
+				from_address,
+				recipients,
+				subject,
+				body,
+				tokenize = 'unicode61 remove_diacritics 2',
+				prefix = '2 3 4'
+			);
+
+			INSERT INTO message_search (
+				message_id, conversation_id, from_address, recipients, subject, body
+			)
+			SELECT
+				id,
+				conversation_id,
+				from_address,
+				to_json || ' ' || cc_json,
+				subject,
+				text_body || ' ' || html_body
+			FROM messages;
+
+			CREATE TRIGGER messages_search_insert AFTER INSERT ON messages BEGIN
+				INSERT INTO message_search (
+					message_id, conversation_id, from_address, recipients, subject, body
+				) VALUES (
+					NEW.id,
+					NEW.conversation_id,
+					NEW.from_address,
+					NEW.to_json || ' ' || NEW.cc_json,
+					NEW.subject,
+					NEW.text_body || ' ' || NEW.html_body
+				);
+			END;
+
+			CREATE TRIGGER messages_search_delete AFTER DELETE ON messages BEGIN
+				DELETE FROM message_search WHERE message_id = OLD.id;
+			END;
+		`,
+	},
+	{
+		version: 4,
+		sql: `
+			INSERT OR IGNORE INTO folders (id, name, created_at)
+			VALUES
+				('jobs', 'Jobs', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+				('other', 'Other', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+			UPDATE conversations
+			SET folder_id = CASE
+				WHEN EXISTS (
+					SELECT 1
+					FROM messages message
+					JOIN message_receiving_addresses recipient
+						ON recipient.message_id = message.id
+					WHERE message.conversation_id = conversations.id
+						AND recipient.address IN (
+							'hello@rodrigouroz.com',
+							'hola@rodrigouroz.com'
+						)
+				) THEN NULL
+				WHEN EXISTS (
+					SELECT 1
+					FROM messages message
+					JOIN message_receiving_addresses recipient
+						ON recipient.message_id = message.id
+					WHERE message.conversation_id = conversations.id
+						AND recipient.address = 'jobs@rodrigouroz.com'
+				) THEN (SELECT id FROM folders WHERE name = 'Jobs')
+				ELSE (SELECT id FROM folders WHERE name = 'Other')
+			END
+			WHERE folder_id IS NULL
+				AND EXISTS (
+					SELECT 1 FROM messages message
+					JOIN message_receiving_addresses recipient
+						ON recipient.message_id = message.id
+					WHERE message.conversation_id = conversations.id
+				);
+		`,
+	},
 ];
 
 export function applyInboxMigrations(storage: DurableObjectStorage): void {

@@ -7,11 +7,15 @@ import type {
 	Email,
 	Folder,
 	InboxAddress,
+	InboxCorrespondent,
 	InboxConversation,
 	InboxConversationDetail,
+	InboxDraft,
+	InboxFolder,
 	InboxNavigationCounts,
 	Mailbox,
 	SendInboxMessageInput,
+	SaveInboxDraftInput,
 } from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -134,12 +138,20 @@ const api = {
 	createInboxAddress: (input: {
 		email: string;
 		displayName?: string;
+		signature?: string;
 		makePrimary?: boolean;
 	}) => post<InboxAddress>("/api/v2/addresses", input),
+	updateInboxAddress: (email: string, input: {
+		displayName?: string;
+		signature?: string;
+		makePrimary?: boolean;
+	}) => put<InboxAddress>(`/api/v2/addresses/${encodeURIComponent(email)}`, input),
+	deactivateInboxAddress: (email: string) =>
+		del<InboxAddress>(`/api/v2/addresses/${encodeURIComponent(email)}`),
 	getInboxNavigation: () =>
 		get<InboxNavigationCounts>("/api/v2/navigation"),
 	listConversations: (params: Record<string, string>, signal?: AbortSignal) =>
-		get<InboxConversation[]>("/api/v2/conversations", { params, signal }),
+		get<{ conversations: InboxConversation[]; totalCount: number }>("/api/v2/conversations", { params, signal }),
 	getConversation: (id: string, signal?: AbortSignal) =>
 		get<InboxConversationDetail>(`/api/v2/conversations/${id}`, { signal }),
 	markConversationRead: (id: string, read = true) =>
@@ -148,9 +160,25 @@ const api = {
 		post<{ state: ConversationState }>(`/api/v2/conversations/${id}/state`, { state }),
 	setConversationFollowUp: (id: string, followUp: boolean) =>
 		post<{ followUp: boolean }>(`/api/v2/conversations/${id}/follow-up`, { followUp }),
+	bulkUpdateConversations: (input:
+		| { action: "state"; ids: string[]; state: ConversationState }
+		| { action: "read"; ids: string[]; read: boolean }
+		| { action: "delete"; ids: string[] },
+	) => post<{ updated?: number; deleted?: number }>("/api/v2/conversations/bulk", input),
+	deleteConversationPermanently: (id: string) =>
+		del<void>(`/api/v2/conversations/${id}`),
 	sendInboxMessage: (input: SendInboxMessageInput) =>
 		post<{ messageId: string; conversationId: string }>("/api/v2/send", input),
+	listInboxDrafts: () => get<InboxDraft[]>("/api/v2/drafts"),
+	getInboxDraft: (id: string, signal?: AbortSignal) =>
+		get<InboxDraft>(`/api/v2/drafts/${id}`, { signal }),
+	saveInboxDraft: (input: SaveInboxDraftInput) =>
+		post<InboxDraft>("/api/v2/drafts", input),
+	deleteInboxDraft: (id: string) => del<void>(`/api/v2/drafts/${id}`),
+	listInboxCorrespondents: () => get<InboxCorrespondent[]>("/api/v2/correspondents"),
+	listInboxFolders: () => get<InboxFolder[]>("/api/v2/folders"),
 	inboxAttachmentUrl: (id: string) => `/api/v2/attachments/${encodeURIComponent(id)}`,
+	inboxMessageSourceUrl: (id: string) => `/api/v2/messages/${encodeURIComponent(id)}/source`,
 
 	// Config
 	getConfig: () =>

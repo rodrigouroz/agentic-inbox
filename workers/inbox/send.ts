@@ -139,7 +139,8 @@ function replyHeaders(messages: ConversationMessage[]): {
 export async function sendMessage(input: SendMessageInput, env: SendEnv) {
 	const inbox = env.INBOX.getByName("primary");
 	const addresses = await inbox.listAddresses();
-	if (!addresses.some((address) => address.active && address.email === input.from.toLowerCase())) {
+	const sender = addresses.find((address) => address.active && address.email === input.from.toLowerCase());
+	if (!sender) {
 		throw new Error("Sender must be an active address");
 	}
 
@@ -163,7 +164,7 @@ export async function sendMessage(input: SendMessageInput, env: SendEnv) {
 	}
 
 	const result = await sendEmail(env.EMAIL, {
-		from: input.from,
+		from: sender.displayName ? { email: input.from, name: sender.displayName } : input.from,
 		to: input.to,
 		cc: input.cc,
 		bcc: input.bcc,

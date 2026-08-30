@@ -2,6 +2,10 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../types";
 import { applyInboxMigrations } from "./migrations";
 import {
+	RECIPIENT_FOLDERS,
+	recipientFolderName,
+} from "./recipient-folders";
+import {
 	buildIncomingNotification,
 	deliverPushNotifications,
 } from "./push";
@@ -9,17 +13,21 @@ import type {
 	Address,
 	AttachmentInput,
 	ConversationDetail,
+	ConversationListResult,
 	ConversationMessage,
 	ConversationState,
 	ConversationSummary,
+	Correspondent,
 	Draft,
 	Folder,
 	IncomingPushNotification,
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
+	MessageSourceInput,
 	NavigationCounts,
 	OutgoingMessageInput,
+	PermanentDeleteResult,
 	PushDeliveryResult,
 	PushSubscriptionInput,
 	SaveAddressInput,
@@ -31,17 +39,21 @@ export type {
 	Address,
 	AttachmentInput,
 	ConversationDetail,
+	ConversationListResult,
 	ConversationMessage,
 	ConversationState,
 	ConversationSummary,
+	Correspondent,
 	Draft,
 	Folder,
 	IncomingPushNotification,
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
+	MessageSourceInput,
 	NavigationCounts,
 	OutgoingMessageInput,
+	PermanentDeleteResult,
 	PushDeliveryResult,
 	PushSubscriptionInput,
 	SaveAddressInput,
@@ -179,6 +191,24 @@ function parseStringArray(value: string): string[] {
 	return Array.isArray(parsed) && parsed.every((item) => typeof item === "string")
 		? parsed
 		: [];
+}
+
+function ftsQuery(value: string): string | null {
+	const tokens = value.match(/[\p{L}\p{N}_+-]+/gu) ?? [];
+	if (tokens.length === 0) return null;
+	return tokens
+		.slice(0, 20)
+		.map((token) => `"${token.replaceAll('"', '""')}"*`)
+		.join(" AND ");
+}
+
+function likeValue(value: string): string {
+	return `%${value
+		.trim()
+		.toLowerCase()
+		.replaceAll("\\", "\\\\")
+		.replaceAll("%", "\\%")
+		.replaceAll("_", "\\_")}%`;
 }
 
 function mapAddress(row: AddressRow): Address {
@@ -449,6 +479,45 @@ export class InboxDO extends DurableObject<Env> {
 		);
 	}
 
+	private recipientFolderId(recipients: readonly string[]): string | null {
+		const folderName = recipientFolderName(recipients);
+		if (folderName === null) return null;
+		const existing = this.ctx.storage.sql
+			.exec<FolderRow>("SELECT * FROM folders WHERE name = ?", folderName)
+			.toArray()[0];
+		if (existing) return existing.id;
+
+		const configuredFolder = Object.values(RECIPIENT_FOLDERS).find(
+			(folder) => folder.name === folderName,
+		);
+		if (!configuredFolder) throw new Error("Recipient folder is not configured");
+		this.ctx.storage.sql.exec(
+			"INSERT OR IGNORE INTO folders (id, name, created_at) VALUES (?, ?, ?)",
+			configuredFolder.id,
+			configuredFolder.name,
+			new Date().toISOString(),
+		);
+		const folder = this.ctx.storage.sql
+			.exec<FolderRow>("SELECT * FROM folders WHERE name = ?", folderName)
+			.toArray()[0];
+		if (!folder) throw new Error(`Could not create recipient folder: ${folderName}`);
+		return folder.id;
+	}
+
+	private conversationRecipientFolderId(conversationId: string): string | null {
+		const recipients = this.ctx.storage.sql
+			.exec<{ address: string }>(
+				`SELECT DISTINCT recipient.address
+				 FROM message_receiving_addresses recipient
+				 JOIN messages message ON message.id = recipient.message_id
+				 WHERE message.conversation_id = ?`,
+				conversationId,
+			)
+			.toArray()
+			.map(({ address }) => address);
+		return this.recipientFolderId(recipients);
+	}
+
 	async ingestIncomingMessage(
 		input: IncomingMessageInput,
 	): Promise<IngestIncomingResult> {
@@ -475,14 +544,21 @@ export class InboxDO extends DurableObject<Env> {
 			)
 			.toArray()[0];
 		if (duplicate) {
-			for (const address of activeRecipients) {
+			this.ctx.storage.transactionSync(() => {
+				for (const address of activeRecipients) {
+					this.ctx.storage.sql.exec(
+						`INSERT OR IGNORE INTO message_receiving_addresses (message_id, address)
+						 VALUES (?, ?)`,
+						duplicate.id,
+						address,
+					);
+				}
 				this.ctx.storage.sql.exec(
-					`INSERT OR IGNORE INTO message_receiving_addresses (message_id, address)
-					 VALUES (?, ?)`,
-					duplicate.id,
-					address,
+					"UPDATE conversations SET folder_id = ? WHERE id = ?",
+					this.conversationRecipientFolderId(duplicate.conversation_id),
+					duplicate.conversation_id,
 				);
-			}
+			});
 			return {
 				status: "duplicate",
 				messageId: duplicate.id,
@@ -519,14 +595,16 @@ export class InboxDO extends DurableObject<Env> {
 		conversationId ??= crypto.randomUUID();
 		const headerMessageId = normalizeMessageId(input.messageId);
 		const inReplyTo = normalizeMessageId(input.inReplyTo);
+		const folderId = this.recipientFolderId(activeRecipients);
 
 		this.ctx.storage.transactionSync(() => {
 			if (isNewConversation) {
 				this.ctx.storage.sql.exec(
 					`INSERT INTO conversations (
-						id, state, follow_up, created_at, updated_at, last_message_at
-					) VALUES (?, 'inbox', 0, ?, ?, ?)`,
+						id, state, follow_up, folder_id, created_at, updated_at, last_message_at
+					) VALUES (?, 'inbox', 0, ?, ?, ?, ?)`,
 					conversationId,
+					folderId,
 					timestamp,
 					timestamp,
 					timestamp,
@@ -574,13 +652,16 @@ export class InboxDO extends DurableObject<Env> {
 			for (const attachment of input.attachments ?? []) {
 				this.insertAttachment(messageId, attachment);
 			}
+			const conversationFolderId = this.conversationRecipientFolderId(conversationId);
 
 			this.ctx.storage.sql.exec(
 				`UPDATE conversations SET
 					state = CASE WHEN state = 'archive' THEN 'inbox' ELSE state END,
+					folder_id = ?,
 					updated_at = ?,
 					last_message_at = ?
 				 WHERE id = ?`,
+				conversationFolderId,
 				timestamp,
 				timestamp,
 				conversationId,
@@ -679,7 +760,13 @@ export class InboxDO extends DurableObject<Env> {
 	async listConversations(
 		input: ListConversationsInput = {},
 	): Promise<ConversationSummary[]> {
-		const limit = Math.min(Math.max(input.limit ?? 25, 1), 100);
+		return (await this.findConversations(input)).conversations;
+	}
+
+	async findConversations(
+		input: ListConversationsInput = {},
+	): Promise<ConversationListResult> {
+		const limit = Math.min(Math.max(input.limit ?? 25, 0), 100);
 		const offset = Math.max(input.offset ?? 0, 0);
 		if (input.state && !CONVERSATION_STATES.has(input.state)) {
 			throw new Error("Invalid conversation state");
@@ -690,6 +777,12 @@ export class InboxDO extends DurableObject<Env> {
 			conditions.push("c.state = ?");
 			parameters.push(input.state);
 		}
+		if (input.folderId === null) {
+			conditions.push("c.folder_id IS NULL");
+		} else if (input.folderId !== undefined) {
+			conditions.push("c.folder_id = ?");
+			parameters.push(input.folderId);
+		}
 		if (input.followUp !== undefined) {
 			conditions.push("c.follow_up = ?");
 			parameters.push(input.followUp ? 1 : 0);
@@ -699,18 +792,82 @@ export class InboxDO extends DurableObject<Env> {
 				"EXISTS (SELECT 1 FROM messages sent WHERE sent.conversation_id = c.id AND sent.direction = 'outgoing')",
 			);
 		}
+		if (input.unread !== undefined) {
+			conditions.push(`${input.unread ? "" : "NOT "}EXISTS (
+				SELECT 1 FROM messages unread_message
+				WHERE unread_message.conversation_id = c.id
+				AND unread_message.direction = 'incoming'
+				AND unread_message.unread = 1
+			)`);
+		}
+		const search = input.query ? ftsQuery(input.query) : null;
+		if (search) {
+			conditions.push(`EXISTS (
+				SELECT 1 FROM message_search
+				WHERE message_search.conversation_id = c.id
+				AND message_search MATCH ?
+			)`);
+			parameters.push(search);
+		}
+		if (input.from?.trim()) {
+			conditions.push(`EXISTS (
+				SELECT 1 FROM messages sender
+				WHERE sender.conversation_id = c.id
+				AND LOWER(sender.from_address) LIKE ? ESCAPE '\\'
+			)`);
+			parameters.push(likeValue(input.from));
+		}
+		if (input.to?.trim()) {
+			conditions.push(`EXISTS (
+				SELECT 1 FROM messages recipient
+				WHERE recipient.conversation_id = c.id
+				AND LOWER(recipient.to_json || ' ' || recipient.cc_json) LIKE ? ESCAPE '\\'
+			)`);
+			parameters.push(likeValue(input.to));
+		}
+		if (input.subject?.trim()) {
+			conditions.push(`EXISTS (
+				SELECT 1 FROM messages subject_message
+				WHERE subject_message.conversation_id = c.id
+				AND LOWER(subject_message.subject) LIKE ? ESCAPE '\\'
+			)`);
+			parameters.push(likeValue(input.subject));
+		}
+		if (input.hasAttachment === true) {
+			conditions.push(`EXISTS (
+				SELECT 1 FROM messages attachment_message
+				JOIN attachments attachment ON attachment.message_id = attachment_message.id
+				WHERE attachment_message.conversation_id = c.id
+			)`);
+		}
+		if (input.dateStart) {
+			conditions.push("c.last_message_at >= ?");
+			parameters.push(input.dateStart);
+		}
+		if (input.dateEnd) {
+			conditions.push("c.last_message_at < ?");
+			parameters.push(input.dateEnd);
+		}
 		const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-		parameters.push(limit, offset);
-		return this.ctx.storage.sql
+		const totalCount = this.ctx.storage.sql
+			.exec<{ count: number }>(
+				`SELECT COUNT(*) AS count FROM conversations c ${where}`,
+				...parameters,
+			)
+			.one().count;
+		const conversations = this.ctx.storage.sql
 			.exec<ConversationRow>(
 				`${conversationSummarySql}
 				 ${where}
 				 ORDER BY c.last_message_at DESC, c.id DESC
 				 LIMIT ? OFFSET ?`,
 				...parameters,
+				limit,
+				offset,
 			)
 			.toArray()
 			.map(mapConversation);
+		return { conversations, totalCount };
 	}
 
 	async getNavigationCounts(): Promise<NavigationCounts> {
@@ -817,6 +974,64 @@ export class InboxDO extends DurableObject<Env> {
 		return true;
 	}
 
+	async setConversationsState(ids: string[], state: ConversationState): Promise<number> {
+		if (!CONVERSATION_STATES.has(state)) throw new Error("Invalid conversation state");
+		const uniqueIds = [...new Set(ids)].slice(0, 100);
+		if (uniqueIds.length === 0) return 0;
+		const placeholders = uniqueIds.map(() => "?").join(", ");
+		return this.ctx.storage.sql.exec(
+			`UPDATE conversations SET state = ?, updated_at = ?
+			 WHERE id IN (${placeholders}) RETURNING id`,
+			state,
+			new Date().toISOString(),
+			...uniqueIds,
+		).toArray().length;
+	}
+
+	async markConversationsRead(ids: string[], read = true): Promise<number> {
+		const uniqueIds = [...new Set(ids)].slice(0, 100);
+		if (uniqueIds.length === 0) return 0;
+		const placeholders = uniqueIds.map(() => "?").join(", ");
+		this.ctx.storage.sql.exec(
+			`UPDATE messages SET unread = ?
+			 WHERE direction = 'incoming' AND conversation_id IN (${placeholders})`,
+			read ? 0 : 1,
+			...uniqueIds,
+		);
+		return this.ctx.storage.sql.exec<{ count: number }>(
+			`SELECT COUNT(*) AS count FROM conversations WHERE id IN (${placeholders})`,
+			...uniqueIds,
+		).one().count;
+	}
+
+	async deleteConversationPermanently(id: string): Promise<PermanentDeleteResult> {
+		const conversation = this.ctx.storage.sql
+			.exec<{ state: ConversationState }>(
+				"SELECT state FROM conversations WHERE id = ?",
+				id,
+			)
+			.toArray()[0];
+		if (!conversation) return { deleted: false, storageKeys: [] };
+		if (conversation.state !== "trash") {
+			throw new Error("Only conversations in Trash can be permanently deleted");
+		}
+		const storageKeys = this.ctx.storage.sql.exec<{ storage_key: string }>(
+			`SELECT source_storage_key AS storage_key FROM messages WHERE conversation_id = ?
+			 UNION
+			 SELECT attachment.storage_key
+			 FROM attachments attachment
+			 JOIN messages message ON message.id = attachment.message_id
+			 WHERE message.conversation_id = ?`,
+			id,
+			id,
+		).toArray().map(({ storage_key }) => storage_key);
+		const deleted = this.ctx.storage.sql.exec(
+			"DELETE FROM conversations WHERE id = ? RETURNING id",
+			id,
+		).toArray().length === 1;
+		return { deleted, storageKeys };
+	}
+
 	async getWritingStyle(): Promise<string> {
 		return this.ctx.storage.sql
 			.exec<{ writing_style: string }>(
@@ -892,7 +1107,13 @@ export class InboxDO extends DurableObject<Env> {
 	}
 
 	async saveDraft(input: SaveDraftInput): Promise<Draft> {
-		const id = input.id ?? crypto.randomUUID();
+		const existingConversationDraft = input.conversationId && !input.id
+			? this.ctx.storage.sql.exec<{ id: string }>(
+				"SELECT id FROM drafts WHERE conversation_id = ?",
+				input.conversationId,
+			).toArray()[0]
+			: null;
+		const id = input.id ?? existingConversationDraft?.id ?? crypto.randomUUID();
 		const fromAddress = normalizeEmail(input.fromAddress);
 		const activeAddress = this.ctx.storage.sql
 			.exec<{ email: string }>(
@@ -953,12 +1174,77 @@ export class InboxDO extends DurableObject<Env> {
 		return row ? mapDraft(row) : null;
 	}
 
+	async listDrafts(limit = 100, offset = 0): Promise<Draft[]> {
+		return this.ctx.storage.sql
+			.exec<DraftRow>(
+				"SELECT * FROM drafts ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?",
+				Math.min(Math.max(limit, 0), 100),
+				Math.max(offset, 0),
+			)
+			.toArray()
+			.map(mapDraft);
+	}
+
 	async deleteDraft(id: string): Promise<boolean> {
 		return (
 			this.ctx.storage.sql
 				.exec("DELETE FROM drafts WHERE id = ? RETURNING id", id)
 				.toArray().length === 1
 		);
+	}
+
+	async listCorrespondents(limit = 100): Promise<Correspondent[]> {
+		const ownAddresses = new Set(
+			this.ctx.storage.sql.exec<{ email: string }>("SELECT email FROM addresses")
+				.toArray().map(({ email }) => email.toLowerCase()),
+		);
+		const rows = this.ctx.storage.sql.exec<{
+			from_address: string;
+			to_json: string;
+			cc_json: string;
+			message_at: string;
+		}>(`SELECT from_address, to_json, cc_json,
+			COALESCE(received_at, sent_at, created_at) AS message_at
+			FROM messages ORDER BY message_at DESC LIMIT 1000`).toArray();
+		const correspondents = new Map<string, Correspondent>();
+		for (const row of rows) {
+			const addresses = new Set([
+				row.from_address,
+				...parseStringArray(row.to_json),
+				...parseStringArray(row.cc_json),
+			]);
+			for (const rawAddress of addresses) {
+				const email = rawAddress.toLowerCase();
+				if (ownAddresses.has(email)) continue;
+				const current = correspondents.get(email);
+				correspondents.set(email, {
+					email,
+					displayName: current?.displayName ?? "",
+					messageCount: (current?.messageCount ?? 0) + 1,
+					lastMessageAt: current?.lastMessageAt ?? row.message_at,
+				});
+			}
+		}
+		return [...correspondents.values()]
+			.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+			.slice(0, Math.min(Math.max(limit, 0), 200));
+	}
+
+	async getMessageSource(messageId: string): Promise<MessageSourceInput | null> {
+		const row = this.ctx.storage.sql.exec<{
+			storage_key: string;
+			size: number;
+			sha256: string;
+			media_type: string;
+		}>(`SELECT source_storage_key AS storage_key, source_size AS size,
+			source_sha256 AS sha256, source_media_type AS media_type
+			FROM messages WHERE id = ?`, messageId).toArray()[0];
+		return row ? {
+			storageKey: row.storage_key,
+			size: row.size,
+			sha256: row.sha256,
+			mediaType: row.media_type,
+		} : null;
 	}
 
 	async getAttachment(id: string): Promise<AttachmentInput | null> {

@@ -14,7 +14,11 @@
 		// TEAM_DOMAIN may be the base Access URL or the full /cdn-cgi/access/certs URL.
 		// The worker now fails closed outside local development if Access is not configured.
 		"DOMAINS": "rodrigouroz.com",
-		"EMAIL_ADDRESSES": ["hello@rodrigouroz.com"]
+		"EMAIL_ADDRESSES": [
+			"hello@rodrigouroz.com",
+			"hola@rodrigouroz.com",
+			"jobs@rodrigouroz.com"
+		]
 	},
 	"send_email": [
 		{
