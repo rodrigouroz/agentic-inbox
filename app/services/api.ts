@@ -15,6 +15,13 @@ import type {
 } from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+let isRedirectingToLogin = false;
+
+function redirectToAccessLogin() {
+	if (typeof window === "undefined" || isRedirectingToLogin) return;
+	isRedirectingToLogin = true;
+	window.location.reload();
+}
 
 export class ApiError extends Error {
 	status: number;
@@ -44,11 +51,17 @@ async function request<T>(
 		const res = await fetch(url, {
 			...options,
 			signal,
+			credentials: options.credentials ?? "same-origin",
 			headers: {
 				"Content-Type": "application/json",
+				"X-Requested-With": "XMLHttpRequest",
 				...(options.headers as Record<string, string>),
 			},
 		});
+
+		if (res.status === 401) {
+			redirectToAccessLogin();
+		}
 
 		if (!res.ok) {
 			const body = await res.json().catch(() => ({}));
