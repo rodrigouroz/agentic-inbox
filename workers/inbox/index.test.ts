@@ -257,4 +257,36 @@ describe("InboxDO", () => {
 		await stub.assignConversationToFolder(message.conversationId, null);
 		expect(await stub.deleteFolder(folder.id)).toBe(true);
 	});
+
+	it("upserts and removes a device push subscription across eviction", async () => {
+		const stub = inbox();
+		expect(await stub.sendPushNotification({
+			conversationId: "conversation-1",
+			from: "sender@example.com",
+			subject: "Hello",
+		})).toEqual({
+			sent: 0,
+			failed: 0,
+			removed: 0,
+			skipped: "not-configured",
+		});
+		const endpoint = "https://push.example.test/device-1";
+		await stub.savePushSubscription({
+			endpoint,
+			expirationTime: null,
+			keys: { p256dh: "public-key-1", auth: "auth-key-1" },
+		});
+		await stub.savePushSubscription({
+			endpoint,
+			expirationTime: 1_800_000_000_000,
+			keys: { p256dh: "public-key-2", auth: "auth-key-2" },
+		});
+
+		expect(await stub.getPushSubscriptionCount()).toBe(1);
+		await evictDurableObject(stub);
+		expect(await stub.getPushSubscriptionCount()).toBe(1);
+		expect(await stub.deletePushSubscription(endpoint)).toBe(true);
+		expect(await stub.deletePushSubscription(endpoint)).toBe(false);
+		expect(await stub.getPushSubscriptionCount()).toBe(0);
+	});
 });

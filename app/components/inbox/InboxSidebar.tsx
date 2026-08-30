@@ -7,6 +7,7 @@ import {
 	WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { NavLink } from "react-router";
+import { PushNotificationControl } from "./PushNotificationControl";
 import type { InboxNavigationCounts } from "~/types";
 import type { InboxView } from "~/queries/inbox";
 
@@ -69,6 +70,7 @@ export function InboxSidebar({
 					);
 				})}
 			</nav>
+			<PushNotificationControl />
 		</aside>
 	);
 }

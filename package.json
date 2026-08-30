@@ -53,6 +53,7 @@
 		"react-markdown": "^10.1.0",
 		"react-router": "^7.18.2",
 		"remark-gfm": "^4.0.1",
+		"web-push": "^3.6.7",
 		"workers-ai-provider": "^3.1.2",
 		"zod": "^3.25.76",
 		"zustand": "^5.0.12"
@@ -96,6 +97,7 @@
 		"@types/node": "^20.19.37",
 		"@types/react": "^19.1.2",
 		"@types/react-dom": "^19.1.2",
+		"@types/web-push": "^3.6.4",
 		"tailwindcss": "^4.1.4",
 		"typescript": "^5.8.3",
 		"vite": "^6.3.3",

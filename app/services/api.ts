@@ -121,6 +121,15 @@ const api = {
 	// Unified V2 Inbox
 	getInboxConfig: () =>
 		get<{ configuredAddresses: string[] }>("/api/v2/config"),
+	getPushConfig: () =>
+		get<{ configured: boolean; publicKey: string | null }>("/api/v2/push/config"),
+	subscribeToPush: (subscription: {
+		endpoint: string;
+		expirationTime: number | null;
+		keys: { p256dh: string; auth: string };
+	}) => post<{ subscribed: true }>("/api/v2/push/subscriptions", subscription),
+	unsubscribeFromPush: (endpoint: string) =>
+		post<{ subscribed: false; removed: boolean }>("/api/v2/push/unsubscribe", { endpoint }),
 	listInboxAddresses: () => get<InboxAddress[]>("/api/v2/addresses"),
 	createInboxAddress: (input: {
 		email: string;

@@ -1,5 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
+import type { Env } from "../types";
 import { applyInboxMigrations } from "./migrations";
+import {
+	buildIncomingNotification,
+	deliverPushNotifications,
+} from "./push";
 import type {
 	Address,
 	AttachmentInput,
@@ -9,11 +14,14 @@ import type {
 	ConversationSummary,
 	Draft,
 	Folder,
+	IncomingPushNotification,
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
 	NavigationCounts,
 	OutgoingMessageInput,
+	PushDeliveryResult,
+	PushSubscriptionInput,
 	SaveAddressInput,
 	SaveDraftInput,
 	StoreOutgoingResult,
@@ -28,11 +36,14 @@ export type {
 	ConversationSummary,
 	Draft,
 	Folder,
+	IncomingPushNotification,
 	IncomingMessageInput,
 	IngestIncomingResult,
 	ListConversationsInput,
 	NavigationCounts,
 	OutgoingMessageInput,
+	PushDeliveryResult,
+	PushSubscriptionInput,
 	SaveAddressInput,
 	SaveDraftInput,
 	StoreOutgoingResult,
@@ -99,6 +110,13 @@ interface FolderRow extends Record<string, SqlStorageValue> {
 	id: string;
 	name: string;
 	created_at: string;
+}
+
+interface PushSubscriptionRow extends Record<string, SqlStorageValue> {
+	endpoint: string;
+	expiration_time: number | null;
+	p256dh: string;
+	auth: string;
 }
 
 const CONVERSATION_STATES = new Set<ConversationState>([
@@ -205,8 +223,8 @@ function mapDraft(row: DraftRow): Draft {
 	};
 }
 
-export class InboxDO extends DurableObject<Cloudflare.Env> {
-	constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+export class InboxDO extends DurableObject<Env> {
+	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
 		applyInboxMigrations(this.ctx.storage);
 	}
@@ -260,6 +278,115 @@ export class InboxDO extends DurableObject<Cloudflare.Env> {
 			)
 			.toArray()
 			.map(mapAddress);
+	}
+
+	async savePushSubscription(
+		input: PushSubscriptionInput,
+	): Promise<{ endpoint: string }> {
+		const endpoint = input.endpoint.trim();
+		let endpointUrl: URL;
+		try {
+			endpointUrl = new URL(endpoint);
+		} catch {
+			throw new Error("Invalid push endpoint");
+		}
+		if (endpointUrl.protocol !== "https:") {
+			throw new Error("Push endpoint must use HTTPS");
+		}
+		if (!input.keys.p256dh.trim() || !input.keys.auth.trim()) {
+			throw new Error("Push subscription keys are required");
+		}
+
+		const timestamp = new Date().toISOString();
+		this.ctx.storage.sql.exec(
+			`INSERT INTO push_subscriptions (
+				endpoint, expiration_time, p256dh, auth, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?)
+			ON CONFLICT(endpoint) DO UPDATE SET
+				expiration_time = excluded.expiration_time,
+				p256dh = excluded.p256dh,
+				auth = excluded.auth,
+				updated_at = excluded.updated_at`,
+			endpoint,
+			input.expirationTime,
+			input.keys.p256dh,
+			input.keys.auth,
+			timestamp,
+			timestamp,
+		);
+		return { endpoint };
+	}
+
+	async deletePushSubscription(endpoint: string): Promise<boolean> {
+		return (
+			this.ctx.storage.sql
+				.exec(
+					"DELETE FROM push_subscriptions WHERE endpoint = ? RETURNING endpoint",
+					endpoint.trim(),
+				)
+				.toArray().length === 1
+		);
+	}
+
+	async getPushSubscriptionCount(): Promise<number> {
+		return this.ctx.storage.sql
+			.exec<{ count: number }>("SELECT COUNT(*) AS count FROM push_subscriptions")
+			.one().count;
+	}
+
+	async sendPushNotification(
+		input: IncomingPushNotification,
+	): Promise<PushDeliveryResult> {
+		const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = this.env;
+		if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !VAPID_SUBJECT) {
+			return {
+				sent: 0,
+				failed: 0,
+				removed: 0,
+				skipped: "not-configured",
+			};
+		}
+
+		const subscriptions = this.ctx.storage.sql
+			.exec<PushSubscriptionRow>("SELECT * FROM push_subscriptions")
+			.toArray()
+			.map((row): PushSubscriptionInput => ({
+				endpoint: row.endpoint,
+				expirationTime: row.expiration_time,
+				keys: { p256dh: row.p256dh, auth: row.auth },
+			}));
+		if (subscriptions.length === 0) {
+			return {
+				sent: 0,
+				failed: 0,
+				removed: 0,
+				skipped: "no-subscriptions",
+			};
+		}
+
+		const delivery = await deliverPushNotifications(
+			subscriptions,
+			buildIncomingNotification(input),
+			{
+				publicKey: VAPID_PUBLIC_KEY,
+				privateKey: VAPID_PRIVATE_KEY,
+				subject: VAPID_SUBJECT,
+			},
+		);
+		for (const deadEndpoint of delivery.deadEndpoints) {
+			this.ctx.storage.sql.exec(
+				"DELETE FROM push_subscriptions WHERE endpoint = ?",
+				deadEndpoint,
+			);
+		}
+		if (delivery.result.failed > 0) {
+			console.error(JSON.stringify({
+				message: "push delivery failed",
+				failed: delivery.result.failed,
+				removed: delivery.result.removed,
+			}));
+		}
+		return delivery.result;
 	}
 
 	async isActiveAddress(rawEmail: string): Promise<boolean> {

@@ -21,6 +21,20 @@ const ConversationState = z.enum(["inbox", "archive", "spam", "trash"]);
 const StateBody = z.object({ state: ConversationState });
 const FollowUpBody = z.object({ followUp: z.boolean() });
 const ReadBody = z.object({ read: z.boolean().default(true) });
+const PushSubscriptionBody = z.object({
+	endpoint: z.string().url().max(4_096).refine(
+		(value) => new URL(value).protocol === "https:",
+		"Push endpoint must use HTTPS",
+	),
+	expirationTime: z.number().nonnegative().nullable(),
+	keys: z.object({
+		p256dh: z.string().min(1).max(512),
+		auth: z.string().min(1).max(512),
+	}),
+});
+const PushUnsubscribeBody = z.object({
+	endpoint: z.string().url().max(4_096),
+});
 const EmailList = z.array(z.string().email()).max(50);
 const SendBody = z.object({
 	conversationId: z.string().uuid().optional(),
@@ -40,6 +54,12 @@ const SendBody = z.object({
 
 function stub(env: Env) {
 	return env.INBOX.getByName(INBOX_OBJECT_NAME);
+}
+
+function isPushConfigured(env: Env): boolean {
+	return Boolean(
+		env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT,
+	);
 }
 
 async function ensureConfiguredAddresses(env: Env) {
@@ -66,6 +86,30 @@ inboxApi.use("*", async (c, next) => {
 inboxApi.get("/config", (c) =>
 	c.json({ configuredAddresses: c.env.EMAIL_ADDRESSES ?? [] }),
 );
+
+inboxApi.get("/push/config", (c) =>
+	c.json({
+		configured: isPushConfigured(c.env),
+		publicKey: isPushConfigured(c.env)
+			? (c.env.VAPID_PUBLIC_KEY ?? null)
+			: null,
+	}),
+);
+
+inboxApi.post("/push/subscriptions", async (c) => {
+	if (!isPushConfigured(c.env)) {
+		return c.json({ error: "Push notifications are not configured" }, 503);
+	}
+	const subscription = PushSubscriptionBody.parse(await c.req.json());
+	await stub(c.env).savePushSubscription(subscription);
+	return c.json({ subscribed: true }, 201);
+});
+
+inboxApi.post("/push/unsubscribe", async (c) => {
+	const { endpoint } = PushUnsubscribeBody.parse(await c.req.json());
+	const removed = await stub(c.env).deletePushSubscription(endpoint);
+	return c.json({ subscribed: false, removed });
+});
 
 inboxApi.get("/addresses", async (c) => {
 	await ensureConfiguredAddresses(c.env);

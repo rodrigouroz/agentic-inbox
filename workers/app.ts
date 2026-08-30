@@ -119,10 +119,10 @@ export default {
 	async email(
 		message: ForwardableEmailMessage,
 		env: Env,
-		_ctx: ExecutionContext,
+		ctx: ExecutionContext,
 	) {
 		try {
-			await receiveEmail(message, env);
+			await receiveEmail(message, env, ctx);
 		} catch (e) {
 			console.error("Failed to process incoming email:", (e as Error).message, (e as Error).stack);
 			// Re-throw so Cloudflare's email routing can retry delivery or bounce the message.

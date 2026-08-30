@@ -109,6 +109,19 @@ const inboxMigrations: InboxMigration[] = [
 			INSERT INTO inbox_settings (id) VALUES (1);
 		`,
 	},
+	{
+		version: 2,
+		sql: `
+			CREATE TABLE push_subscriptions (
+				endpoint TEXT PRIMARY KEY,
+				expiration_time INTEGER,
+				p256dh TEXT NOT NULL,
+				auth TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);
+		`,
+	},
 ];
 
 export function applyInboxMigrations(storage: DurableObjectStorage): void {

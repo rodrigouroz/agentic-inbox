@@ -172,3 +172,25 @@ export interface Folder {
 	name: string;
 	createdAt: string;
 }
+
+export interface PushSubscriptionInput {
+	endpoint: string;
+	expirationTime: number | null;
+	keys: {
+		p256dh: string;
+		auth: string;
+	};
+}
+
+export interface IncomingPushNotification {
+	conversationId: string;
+	from: string;
+	subject?: string;
+}
+
+export interface PushDeliveryResult {
+	sent: number;
+	failed: number;
+	removed: number;
+	skipped: "not-configured" | "no-subscriptions" | null;
+}

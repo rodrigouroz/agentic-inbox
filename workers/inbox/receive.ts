@@ -64,6 +64,7 @@ function isoDate(value?: string): string | undefined {
 export async function receiveEmail(
 	message: InboundEmail,
 	env: ReceiveEnv,
+	ctx?: ExecutionContext,
 ): Promise<ReceiveEmailResult> {
 	const recipient = message.to.trim().toLowerCase();
 	const inbox = env.INBOX.getByName(INBOX_OBJECT_NAME);
@@ -155,6 +156,23 @@ export async function receiveEmail(
 		const reason = "Recipient address became inactive during delivery";
 		message.setReject(reason);
 		return { status: "rejected", reason };
+	}
+	if (result.status === "stored") {
+		const notification = inbox.sendPushNotification({
+			conversationId: result.conversationId,
+			from: flattenAddresses(parsed.from ? [parsed.from] : [])[0] ?? message.from,
+			subject: parsed.subject,
+		}).catch((error: unknown) => {
+			console.error(JSON.stringify({
+				message: "incoming email push failed",
+				error: error instanceof Error ? error.message : String(error),
+			}));
+		});
+		if (ctx) {
+			ctx.waitUntil(notification);
+		} else {
+			await notification;
+		}
 	}
 	return result;
 }
