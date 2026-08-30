@@ -44,7 +44,7 @@ export function buildIncomingNotification(
 		icon: "/icons/icon-192.png",
 		badge: "/icons/badge-96.png",
 		data: {
-			url: `/inbox/inbox?conversation=${encodeURIComponent(input.conversationId)}`,
+			url: `/inbox/inbox?conversation=${encodeURIComponent(input.conversationId)}&message=${encodeURIComponent(input.messageId)}`,
 		},
 	};
 }

@@ -68,6 +68,7 @@ export function usePushNotifications() {
 		void navigator.serviceWorker
 			.getRegistration("/")
 			.then(async (registration) => {
+				void registration?.update().catch(() => undefined);
 				const subscription = await registration?.pushManager.getSubscription();
 				if (!active) return;
 				if (subscription) {
@@ -112,6 +113,7 @@ export function usePushNotifications() {
 			}
 			const registration = await navigator.serviceWorker.register("/sw.js", {
 				scope: "/",
+				updateViaCache: "none",
 			});
 			let subscription = await registration.pushManager.getSubscription();
 			if (!subscription) {

@@ -458,6 +458,7 @@ describe("InboxDO", () => {
 		const stub = inbox();
 		expect(await stub.sendPushNotification({
 			conversationId: "conversation-1",
+			messageId: "message-1",
 			from: "sender@example.com",
 			subject: "Hello",
 		})).toEqual({

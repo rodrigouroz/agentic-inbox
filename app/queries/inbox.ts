@@ -141,9 +141,9 @@ export function useInboxCorrespondents() {
 	});
 }
 
-export function useConversation(id?: string) {
+export function useConversation(id?: string, freshnessToken?: string) {
 	return useQuery({
-		queryKey: queryKeys.inbox.conversation(id ?? ""),
+		queryKey: queryKeys.inbox.conversation(id ?? "", freshnessToken),
 		queryFn: ({ signal }) => api.getConversation(id!, signal),
 		enabled: Boolean(id),
 	});

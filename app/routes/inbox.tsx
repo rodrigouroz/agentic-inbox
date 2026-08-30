@@ -56,6 +56,7 @@ export default function InboxRoute() {
 		: "inbox";
 	const [searchParams, setSearchParams] = useSearchParams();
 	const selectedId = searchParams.get("conversation");
+	const selectedMessageId = searchParams.get("message") ?? undefined;
 	const searchQuery = searchParams.get("q") ?? "";
 	const deferredSearchQuery = useDeferredValue(searchQuery);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -69,7 +70,7 @@ export default function InboxRoute() {
 	const conversationsQuery = useConversations(view, deferredSearchQuery, folderId);
 	const draftsQuery = useInboxDrafts();
 	const correspondentsQuery = useInboxCorrespondents();
-	const conversationQuery = useConversation(selectedId ?? undefined);
+	const conversationQuery = useConversation(selectedId ?? undefined, selectedMessageId);
 	const markRead = useMarkConversationRead();
 	const setState = useSetConversationState();
 	const setFollowUp = useSetConversationFollowUp();
@@ -93,6 +94,7 @@ export default function InboxRoute() {
 	const selectConversation = (id: string | null) => {
 		setSearchParams((current) => {
 			const next = new URLSearchParams(current);
+			next.delete("message");
 			if (id) next.set("conversation", id);
 			else next.delete("conversation");
 			return next;
@@ -105,6 +107,7 @@ export default function InboxRoute() {
 			if (query) next.set("q", query);
 			else next.delete("q");
 			next.delete("conversation");
+			next.delete("message");
 			return next;
 		}, { replace: true });
 	};

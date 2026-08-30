@@ -160,6 +160,7 @@ export async function receiveEmail(
 	if (result.status === "stored") {
 		const notification = inbox.sendPushNotification({
 			conversationId: result.conversationId,
+			messageId: result.messageId,
 			from: flattenAddresses(parsed.from ? [parsed.from] : [])[0] ?? message.from,
 			subject: parsed.subject,
 		}).catch((error: unknown) => {

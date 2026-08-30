@@ -1,3 +1,12 @@
+// @ts-nocheck -- this classic service worker runs with ServiceWorkerGlobalScope, not Window.
+self.addEventListener("install", (event) => {
+	event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", (event) => {
+	event.waitUntil(self.clients.claim());
+});
+
 self.addEventListener("push", (event) => {
 	if (!event.data) return;
 
@@ -41,8 +50,15 @@ self.addEventListener("notificationclick", (event) => {
 		});
 		for (const client of windowClients) {
 			if (new URL(client.url).origin !== self.location.origin) continue;
-			if ("navigate" in client) await client.navigate(url);
-			return client.focus();
+			if ("navigate" in client) {
+				try {
+					const navigatedClient = await client.navigate(url);
+					if (navigatedClient) return navigatedClient.focus();
+				} catch {
+					// Fall through to openWindow when the PWA client rejects navigation.
+				}
+			}
+			break;
 		}
 		return self.clients.openWindow(url);
 	})());

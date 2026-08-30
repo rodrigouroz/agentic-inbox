@@ -6,6 +6,7 @@
     "app/**/.server/**/*",
     "app/**/.client/**/*",
     "workers/**/*",
+    "public/sw.js",
     "shared/**/*",
     "worker-configuration.d.ts"
   ],

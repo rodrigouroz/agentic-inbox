@@ -210,6 +210,7 @@ export interface PushSubscriptionInput {
 
 export interface IncomingPushNotification {
 	conversationId: string;
+	messageId: string;
 	from: string;
 	subject?: string;
 }
