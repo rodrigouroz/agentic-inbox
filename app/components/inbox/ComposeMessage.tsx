@@ -310,9 +310,9 @@ export function ComposeMessage({
 							Subject
 							<input type="text" value={subject} onChange={(event) => setSubject(event.target.value)} required className="min-h-11 rounded-lg border border-kumo-line bg-kumo-base px-3 text-sm text-kumo-default" />
 						</label>
-						<div className="grid gap-1 text-xs font-medium text-kumo-subtle">
+						<div className="grid grid-cols-1 gap-1 text-xs font-medium text-kumo-subtle">
 							<span>Message</span>
-							<div className="min-h-56">
+							<div className="min-h-56 min-w-0">
 								<Suspense fallback={<div className="min-h-56 animate-pulse rounded-lg bg-kumo-fill" />}>
 									<RichTextEditor value={body} onChange={setBody} />
 								</Suspense>
