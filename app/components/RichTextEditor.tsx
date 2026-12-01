@@ -27,6 +27,7 @@ import Underline from "@tiptap/extension-underline";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect } from "react";
+import { EDITOR_CONTENT_CLASS } from "./editorClasses";
 
 interface RichTextEditorProps {
 	value: string;
@@ -51,8 +52,7 @@ export default function RichTextEditor({
 		content: value,
 		editorProps: {
 			attributes: {
-				class:
-					"prose prose-sm max-w-none focus:outline-none min-h-[180px] p-3 text-sm [&_blockquote]:border-l-2 [&_blockquote]:border-kumo-line [&_blockquote]:pl-3 [&_blockquote]:text-kumo-subtle [&_blockquote]:bg-kumo-tint [&_blockquote]:py-1 [&_blockquote]:my-2 [&_blockquote]:text-xs [&_blockquote]:rounded-r-sm",
+				class: EDITOR_CONTENT_CLASS,
 			},
 		},
 		onUpdate: ({ editor }) => {
@@ -88,7 +88,7 @@ export default function RichTextEditor({
 	if (!editor) return null;
 
 	return (
-		<div className="rounded-lg border border-kumo-line overflow-hidden flex flex-col h-full">
+		<div className="rounded-lg border border-kumo-line overflow-hidden flex flex-col h-full min-w-0">
 			{/* Toolbar */}
 			<div className="flex flex-wrap items-center gap-0.5 bg-kumo-recessed px-2 py-1.5 border-b border-kumo-line shrink-0">
 				{/* Text formatting */}
@@ -231,7 +231,7 @@ export default function RichTextEditor({
 			</div>
 
 			{/* Editor content */}
-			<div className="flex-1 overflow-y-auto">
+			<div className="flex-1 overflow-y-auto min-w-0">
 				<EditorContent editor={editor} />
 			</div>
 		</div>
